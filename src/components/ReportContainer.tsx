@@ -1,30 +1,35 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   StudentProfile,
   MiddleSchoolPrediction,
-  HighSchoolPrediction
+  HighSchoolPrediction,
+  AiDiagnosisReport
 } from '../types';
 import { BrandLogo } from './BrandLogo';
 import { MiddleSchoolReport } from './MiddleSchoolReport';
 import { HighScoreReport } from './HighScoreReport';
+import { AiDiagnosisSection } from './AiDiagnosisSection';
 import {
   Printer,
   ArrowLeft,
-  Calendar,
-  User,
   Share2,
   FileCheck,
-  Award,
   Sparkles,
   Check,
   Globe,
-  ExternalLink
+  ExternalLink,
+  ChevronUp,
+  ChevronDown
 } from 'lucide-react';
 
 interface ReportContainerProps {
   profile: StudentProfile;
   middlePrediction?: MiddleSchoolPrediction;
   highPrediction?: HighSchoolPrediction;
+  aiDiagnosis: AiDiagnosisReport | null;
+  aiLoading: boolean;
+  aiError: string | null;
+  onRetryAi: () => void;
   onBackToInput: () => void;
 }
 
@@ -32,9 +37,30 @@ export const ReportContainer: React.FC<ReportContainerProps> = ({
   profile,
   middlePrediction,
   highPrediction,
+  aiDiagnosis,
+  aiLoading,
+  aiError,
+  onRetryAi,
   onBackToInput
 }) => {
-  const [copied, setCopied] = React.useState(false);
+  const [copied, setCopied] = useState(false);
+  const [showScrollTop, setShowScrollTop] = useState(false);
+
+  useEffect(() => {
+    const handleScroll = () => {
+      setShowScrollTop(window.scrollY > 300);
+    };
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, []);
+
+  const scrollToTop = () => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const scrollToBottom = () => {
+    window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+  };
 
   const reportDate = new Date().toLocaleDateString('ko-KR', {
     year: 'numeric',
@@ -49,13 +75,33 @@ export const ReportContainer: React.FC<ReportContainerProps> = ({
   };
 
   const handleShare = () => {
-    navigator.clipboard.writeText(window.location.href);
+    navigator.clipboard.writeText('https://www.sangdi.net');
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
+    <div className="max-w-5xl mx-auto space-y-6 relative">
+      {/* 화면 우측 하단 플로팅 스크롤 퀵 네비게이션 (인쇄 시 숨김) */}
+      <div className="no-print fixed bottom-6 right-6 z-40 flex flex-col gap-2 shadow-xl">
+        <button
+          type="button"
+          onClick={scrollToTop}
+          title="리포트 맨 위로 이동"
+          className="w-11 h-11 rounded-full bg-slate-900/90 hover:bg-slate-900 text-white flex items-center justify-center shadow-lg hover:scale-105 active:scale-95 transition-all border border-slate-700/50 backdrop-blur-sm cursor-pointer"
+        >
+          <ChevronUp className="w-5 h-5" />
+        </button>
+        <button
+          type="button"
+          onClick={scrollToBottom}
+          title="리포트 맨 아래로 이동"
+          className="w-11 h-11 rounded-full bg-indigo-600/90 hover:bg-indigo-600 text-white flex items-center justify-center shadow-lg hover:scale-105 active:scale-95 transition-all border border-indigo-400/50 backdrop-blur-sm cursor-pointer"
+        >
+          <ChevronDown className="w-5 h-5" />
+        </button>
+      </div>
+
       {/* 상단 액션 바 (인쇄 시 숨김: no-print) */}
       <div className="no-print bg-white p-4 sm:p-5 rounded-2xl shadow-xs border border-slate-200 flex flex-wrap items-center justify-between gap-4">
         <button
@@ -96,6 +142,22 @@ export const ReportContainer: React.FC<ReportContainerProps> = ({
             <Printer className="w-4 h-4" />
             PDF 다운로드 / 인쇄하기
           </button>
+        </div>
+      </div>
+
+      {/* 리포트 상하 스크롤 안내 띠지 (인쇄 시 숨김) */}
+      <div className="no-print bg-gradient-to-r from-indigo-50 via-slate-50 to-indigo-50 border border-indigo-100/80 rounded-2xl px-4 py-2.5 flex items-center justify-between text-xs text-slate-600">
+        <div className="flex items-center gap-2 font-medium">
+          <span className="flex h-2 w-2 relative shrink-0">
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-indigo-400 opacity-75"></span>
+            <span className="relative inline-flex rounded-full h-2 w-2 bg-indigo-600"></span>
+          </span>
+          <span>
+            <strong>리포트 열람 안내:</strong> 마우스 휠 또는 터치 스크롤로 아래 세부 진단 결과와 추천 지원 전략을 끝까지 확인하실 수 있습니다.
+          </span>
+        </div>
+        <div className="hidden sm:flex items-center gap-2 text-indigo-600 font-bold text-[11px] shrink-0">
+          <span>↕ 상하 스크롤 가능</span>
         </div>
       </div>
 
@@ -194,6 +256,14 @@ export const ReportContainer: React.FC<ReportContainerProps> = ({
         ) : profile.schoolLevel === 'high' && highPrediction ? (
           <HighScoreReport prediction={highPrediction} profile={profile} />
         ) : null}
+
+        {/* 생디 AI 맞춤형 심층 입시 컨설팅 진단 (Serverless AI API 연동) */}
+        <AiDiagnosisSection
+          diagnosis={aiDiagnosis}
+          loading={aiLoading}
+          error={aiError}
+          onRetry={onRetryAi}
+        />
 
         {/* 생디 공식 웹사이트 및 1:1 심층 입시컨설팅 배너 */}
         <div className="mt-10 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-2xl p-6 sm:p-7 text-white shadow-md avoid-break">

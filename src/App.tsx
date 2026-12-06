@@ -1,11 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   SchoolLevel,
   StudentProfile,
   Semester,
   GradeEntry,
   MiddleSchoolPrediction,
-  HighSchoolPrediction
+  HighSchoolPrediction,
+  AiDiagnosisReport
 } from './types';
 import {
   createEmptyMiddleGrades,
@@ -23,12 +24,6 @@ import {
   Calculator,
   Sparkles,
   ArrowRight,
-  BookOpen,
-  Award,
-  BarChart2,
-  FileCheck2,
-  HelpCircle,
-  Clock,
   AlertCircle
 } from 'lucide-react';
 
@@ -60,11 +55,15 @@ export default function App() {
   const [currentView, setCurrentView] = useState<'input' | 'report'>('input');
   const [middlePrediction, setMiddlePrediction] = useState<MiddleSchoolPrediction | null>(null);
   const [highPrediction, setHighPrediction] = useState<HighSchoolPrediction | null>(null);
+  const [aiDiagnosis, setAiDiagnosis] = useState<AiDiagnosisReport | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const isInitialMount = useRef(true);
 
-  // 워드프레스 등 외부 iframe 삽입 시 스크롤 없이 부모창 높이를 자동 조절하기 위한 postMessage 전송
-  const notifyHeight = () => {
+  // 외부 iframe 삽입 시 높이만 조용히 동기화 (입력 중 스크롤 이동 절대 발생하지 않도록 분리)
+  const notifyHeight = useCallback(() => {
     try {
       if (typeof window !== 'undefined' && window.parent && window.parent !== window) {
         const rootEl = document.getElementById('root');
@@ -81,13 +80,10 @@ export default function App() {
         );
 
         if (measuredHeight > 100) {
-          // 하단 그림자 및 푸터 잘림 방지를 위해 120px 여유 버퍼 추가
-          const totalHeight = measuredHeight + 120;
           window.parent.postMessage(
             {
               type: 'SAENGDI_FRAME_RESIZE',
-              height: totalHeight,
-              view: currentView
+              height: measuredHeight + 120
             },
             '*'
           );
@@ -96,16 +92,13 @@ export default function App() {
     } catch {
       // cross-origin safe ignore
     }
-  };
+  }, []);
 
+  // 마운트 시 1회 ResizeObserver 등록 (입력 상태 변경에 영향받지 않음)
   useEffect(() => {
-    window.scrollTo({ top: 0, behavior: 'smooth' });
     notifyHeight();
-    const t0 = setTimeout(notifyHeight, 60);
-    const t1 = setTimeout(notifyHeight, 180);
-    const t2 = setTimeout(notifyHeight, 500);
-    const t3 = setTimeout(notifyHeight, 1200);
-    const interval = setInterval(notifyHeight, 1000);
+    const t1 = setTimeout(notifyHeight, 250);
+    const t2 = setTimeout(notifyHeight, 900);
 
     const observer = new ResizeObserver(() => {
       notifyHeight();
@@ -121,15 +114,117 @@ export default function App() {
     window.addEventListener('resize', notifyHeight);
 
     return () => {
-      clearTimeout(t0);
       clearTimeout(t1);
       clearTimeout(t2);
-      clearTimeout(t3);
-      clearInterval(interval);
       observer.disconnect();
       window.removeEventListener('resize', notifyHeight);
     };
-  }, [currentView, profile, grades]);
+  }, [notifyHeight]);
+
+  // 화면 전환(입력 <-> 리포트) 시에만 상단으로 1회 스크롤
+  useEffect(() => {
+    if (isInitialMount.current) {
+      isInitialMount.current = false;
+      return;
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    notifyHeight();
+
+    if (currentView === 'report') {
+      try {
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage({ type: 'SAENGDI_VIEW_CHANGE', view: 'report' }, '*');
+        }
+      } catch {
+        // cross-origin safe ignore
+      }
+    }
+  }, [currentView, notifyHeight]);
+
+  // Serverless AI API(/api/ai-diagnosis) 호출
+  const requestAiDiagnosis = useCallback(
+    async (
+      targetProfile: StudentProfile,
+      midPred: MiddleSchoolPrediction | null,
+      highPred: HighSchoolPrediction | null
+    ) => {
+      setAiLoading(true);
+      setAiError(null);
+
+      try {
+        const payload =
+          targetProfile.schoolLevel === 'middle' && midPred
+            ? {
+                schoolLevel: 'middle' as const,
+                grade: targetProfile.grade,
+                careerGoal: targetProfile.careerGoal,
+                examSummary: `성취도 A 평균 비율 ${midPred.examDifficultyAnalysis.avgAchievementA}% (${midPred.examDifficultyAnalysis.difficultyLevel})`,
+                targets: midPred.targetSchoolPredictions.map((p, idx) => ({
+                  name: p.school.name || `지망 고교 ${idx + 1}`,
+                  detail: `${p.school.type} / ${p.school.region}${p.school.nonStandardTier ? ` (${p.school.nonStandardTier})` : ''}`,
+                  metric: `5등급제 예상 ${p.predictedGrade5Average}등급, 9등급제 예상 ${p.predictedGrade9Average}등급 (상위 ${p.predictedPercentile}%)`
+                })),
+                subjectFamilies: midPred.subjectFamilies.map((f) => ({
+                  family: f.family,
+                  avgRawScore: f.avgRawScore,
+                  grade5: f.grade5,
+                  grade9: f.grade9,
+                  status: f.status,
+                  subjects: f.subjects
+                }))
+              }
+            : targetProfile.schoolLevel === 'high' && highPred
+            ? {
+                schoolLevel: 'high' as const,
+                grade: targetProfile.grade,
+                careerGoal: targetProfile.careerGoal,
+                examSummary: `현재 고교: ${targetProfile.currentHighSchool.name || '미입력'} (${targetProfile.currentHighSchool.type}, ${targetProfile.currentHighSchool.region}) / 5등급제 전과목 평균 ${highPred.grade5Stats.allSubjectsAverage}등급 / 9등급제 환산 평균 ${highPred.grade9Stats.allSubjectsPredictedAverage}등급`,
+                targets: highPred.universityAdmissions.map((u, idx) => ({
+                  name: `${u.target.university || `지망 대학 ${idx + 1}`} ${u.target.department || ''}`.trim(),
+                  detail: `${u.target.admissionType} (최근 2개년 70%컷 평균 ${u.cutAvg}등급)`,
+                  metric: `환산 ${u.studentPredictedGrade}등급, 합격가능성 ${u.passProbability}% (${u.verdict})`
+                })),
+                subjectFamilies: highPred.subjectFamilies.map((f) => ({
+                  family: f.family,
+                  avgRawScore: f.avgRawScore,
+                  grade5: f.grade5,
+                  grade9: f.grade9,
+                  status: f.status,
+                  subjects: f.subjects
+                }))
+              }
+            : null;
+
+        if (!payload) {
+          setAiLoading(false);
+          return;
+        }
+
+        const response = await fetch('/api/ai-diagnosis', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data?.diagnosis) {
+          throw new Error(data?.error || 'AI 심층 진단을 생성하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+        }
+
+        setAiDiagnosis(data.diagnosis as AiDiagnosisReport);
+      } catch (err) {
+        const message =
+          err instanceof Error && err.message
+            ? err.message
+            : 'AI 심층 진단 서버와 통신할 수 없습니다. 잠시 후 다시 시도해 주세요.';
+        setAiError(message);
+        setAiDiagnosis(null);
+      } finally {
+        setAiLoading(false);
+      }
+    },
+    []
+  );
 
   // 학교급(중학생/고등학생) 변경 시 성적 입력표 형식 동기화
   const handleProfileChange = (newProfile: StudentProfile) => {
@@ -141,6 +236,8 @@ export default function App() {
       }
       setMiddlePrediction(null);
       setHighPrediction(null);
+      setAiDiagnosis(null);
+      setAiError(null);
     }
     setProfile(newProfile);
     setValidationError(null);
@@ -160,21 +257,26 @@ export default function App() {
 
     setValidationError(null);
     setIsAnalyzing(true);
+    setAiDiagnosis(null);
+    setAiError(null);
 
     setTimeout(() => {
       if (profile.schoolLevel === 'middle') {
         const result = calculateMiddleSchoolPrediction(profile, grades);
         setMiddlePrediction(result);
         setHighPrediction(null);
+        setIsAnalyzing(false);
+        setCurrentView('report');
+        void requestAiDiagnosis(profile, result, null);
       } else {
         const result = calculateHighSchoolPrediction(profile, grades);
         setHighPrediction(result);
         setMiddlePrediction(null);
+        setIsAnalyzing(false);
+        setCurrentView('report');
+        void requestAiDiagnosis(profile, null, result);
       }
-      setIsAnalyzing(false);
-      setCurrentView('report');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }, 500);
+    }, 350);
   };
 
   // 입력된 유효 과목 수 카운트
@@ -199,6 +301,10 @@ export default function App() {
             profile={profile}
             middlePrediction={middlePrediction || undefined}
             highPrediction={highPrediction || undefined}
+            aiDiagnosis={aiDiagnosis}
+            aiLoading={aiLoading}
+            aiError={aiError}
+            onRetryAi={() => void requestAiDiagnosis(profile, middlePrediction, highPrediction)}
             onBackToInput={() => setCurrentView('input')}
           />
         ) : (

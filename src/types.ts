@@ -181,3 +181,18 @@ export interface HighSchoolPrediction {
     strategicAdvice: string; // 수능최저, 학생부종합 병행 여부 등 전략 조언
   }[];
 }
+
+export interface AiDiagnosisReport {
+  headline: string;
+  overallAssessment: string;
+  subjectStrategies: {
+    title: string;
+    detail: string;
+  }[];
+  targetSchoolInsights: {
+    schoolName: string;
+    strategy: string;
+  }[];
+  nextSemesterActionPlan: string[];
+}
+
